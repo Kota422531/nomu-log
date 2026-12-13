@@ -107,6 +107,51 @@ export function startRest(state, restStart) {
   state.cycles = kept;
 }
 
+// 休薬の開始日として選べる範囲(過去の日付も選べる)
+//   いまの服用周期の2日目(1日以上は飲んだあと) 〜 明日
+export function restRange(state, today = todayStr()) {
+  const info = dayInfo(state, today);
+  if (info.phase === 'none' || !info.cycle) return null;
+  const start = info.cycle.start;
+  const min = addDays(start, 1);
+  const max = addDays(today, 1);
+  if (min > max) return null;
+  return { min, max, cycleStart: start, inRest: info.phase === 'rest' };
+}
+
+// その日から休薬にしたら、どうなるか(確認画面用)
+export function restPreview(state, restStart, today = todayStr()) {
+  const r = restRange(state, today);
+  const days = state.settings.flex.restDays;
+  const end = addDays(restStart, days - 1);
+  const resume = addDays(restStart, days);
+  const takenInRest = [];
+  for (let d = restStart; d <= end; d = addDays(d, 1)) if (isTaken(state, d)) takenInRest.push(d);
+  const activeBefore = r ? diffDays(r.cycleStart, restStart) : 0;
+  return {
+    ok: !!r && restStart >= r.min && restStart <= r.max,
+    restStart, end, resume, days, takenInRest, activeBefore,
+    tooShort: activeBefore < state.settings.flex.minDays,
+    tooLong: activeBefore > state.settings.flex.maxDays,
+    // 今日がどうなるか
+    todayInfo: (() => {
+      if (today < restStart) return { phase: 'active' };
+      if (today <= end) return { phase: 'rest', restDay: diffDays(restStart, today) + 1 };
+      return { phase: 'active', day: diffDays(resume, today) + 1 };
+    })(),
+  };
+}
+
+// 過去の日付も含めて休薬を設定する。休薬期間に入る「のんだ」記録は消す
+export function setRestFrom(state, restStart, today = todayStr()) {
+  const pv = restPreview(state, restStart, today);
+  if (!pv.ok) return false;
+  if (restRange(state, today).inRest) cancelRest(state, today);
+  for (const d of pv.takenInRest) delete state.logs[d];
+  startRest(state, restStart);
+  return true;
+}
+
 // 選んだ休薬を取り消して連続服用を続ける
 export function cancelRest(state, today = todayStr()) {
   const cs = (state.cycles || []).slice().sort((a, b) => (a.start < b.start ? -1 : 1));

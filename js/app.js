@@ -5,7 +5,7 @@ import { tanuki } from './mascot.js';
 
 const PAW = '<svg class="paw" viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="21" rx="7.5" ry="6.5"/><circle cx="7.5" cy="13" r="3.4"/><circle cx="12.5" cy="7.5" r="3.4"/><circle cx="19.5" cy="7.5" r="3.4"/><circle cx="24.5" cy="13" r="3.4"/></svg>';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const WD = '日月火水木金土';
@@ -188,31 +188,33 @@ function renderToday() {
       </div></section>`;
   }
 
-  // 連続服用: 休薬の選択
+  // 休薬の選択(過去の日付からも選べる)
   let restCard = '';
   const rc = C.restChoice(state, today);
+  const pastLink = '<button class="link-btn" id="rest-pick">過去の日付から休薬していた場合はこちら</button>';
   if (rc) {
     if (rc.overMax) {
       restCard = `<section class="card warn"><b>連続服用が${s.flex.maxDays}日に達しました</b>
         <p class="muted">設定した上限です。医師の指示に従って休薬してください。</p>
-        <button class="btn primary block" id="rest-start">${rc.restStart === today ? '今日から' : '明日から'}休薬する</button></section>`;
+        <button class="btn primary block" id="rest-start">${rc.restStart === today ? '今日から' : '明日から'}休薬する</button>${pastLink}</section>`;
     } else if (rc.allowed) {
       restCard = `<section class="card choice"><div class="card-head"><h3>休薬を始められます</h3>
         <span class="muted small">${rc.completed}日服用済み</span></div>
         <p class="muted">${s.flex.minDays}日以上飲んだので、休薬日を自分で選べます(休薬は${s.flex.restDays}日間)。${rc.nearMax ? `<br><b>上限の${s.flex.maxDays}日が近づいています。</b>` : ''}</p>
-        <button class="btn block" id="rest-start">${rc.restStart === today ? '今日から' : '明日から'}休薬する</button></section>`;
+        <button class="btn block" id="rest-start">${rc.restStart === today ? '今日から' : '明日から'}休薬する</button>${pastLink}</section>`;
     } else {
-      restCard = `<p class="hint">あと${s.flex.minDays - rc.completed}日飲むと、休薬日を選べるようになります。</p>`;
+      restCard = `<p class="hint">あと${s.flex.minDays - rc.completed}日飲むと、休薬日を選べるようになります。<br>${pastLink}</p>`;
     }
   }
-  // 選んだ休薬の取り消し(連続服用)
-  if (s.mode === 'flexible') {
+  // 休薬予定・休薬中: 開始日の変更と取り消し
+  {
     const tInfo = C.dayInfo(state, C.addDays(today, 1));
-    const planned = (info.phase === 'active' && tInfo.phase === 'rest' && tInfo.restDay === 1) || (info.phase === 'rest' && info.restDay === 1);
-    if (planned) {
-      restCard = `<section class="card choice"><b>${info.phase === 'rest' ? '今日' : '明日'}から休薬します</b>
-        <p class="muted">間違えた場合は取り消して服用を続けられます。</p>
-        <button class="btn ghost block" id="rest-cancel">休薬を取り消す</button></section>`;
+    const plannedTomorrow = info.phase === 'active' && tInfo.phase === 'rest' && tInfo.restDay === 1;
+    if (plannedTomorrow || info.phase === 'rest') {
+      const head = info.phase === 'rest' ? `休薬 ${info.restDay}日目です` : '明日から休薬します';
+      restCard = `<section class="card choice"><b>${head}</b>
+        <p class="muted">開始日がちがう場合は変更できます。間違えた場合は取り消して服用を続けられます。</p>
+        <div class="btn-row tight"><button class="btn small" id="rest-pick">休薬の開始日を変更</button><button class="btn small ghost" id="rest-cancel">休薬を取り消す</button></div></section>`;
     }
   }
 
@@ -279,9 +281,10 @@ function bindToday(v) {
       C.startRest(state, rc.restStart); commit(); toast('休薬日を設定しました');
     });
   });
-  v.querySelector('#rest-cancel')?.addEventListener('click', () => {
+  v.querySelector('#rest-pick')?.addEventListener('click', () => openRestPicker());
+  v.querySelector('#rest-cancel')?.addEventListener('click', () => confirmBox('休薬を取り消しますか?', '休薬をやめて、服用を続けている扱いに戻します。', '取り消す', () => {
     if (C.cancelRest(state, today)) { commit(); toast('休薬を取り消しました'); }
-  });
+  }));
   v.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => openDay(b.dataset.day)));
   v.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
   v.querySelector('[data-take]')?.addEventListener('click', () => { setTaken(today, true); commit(); toast('記録しました'); });
@@ -299,6 +302,54 @@ function showMissedHelp(after) {
     ${phone ? `<a class="btn block" href="tel:${esc(phone.replace(/[^0-9+]/g, ''))}">${esc(state.clinic.name || 'かかりつけ')}に電話する</a>` : ''}
     <div class="btn-row"><button class="btn primary" data-close>閉じる</button></div>`);
   after && after();
+}
+
+// ---------- 休薬の開始日を選ぶ(過去の日付も可) ----------
+function openRestPicker(initial) {
+  const today = C.todayStr();
+  const r = C.restRange(state, today);
+  if (!r) { toast('服用を始めてから休薬を設定できます'); return; }
+  const rc = C.restChoice(state, today);
+  const cur = C.dayInfo(state, today);
+  let pick = initial || (cur.phase === 'rest' ? C.addDays(today, -(cur.restDay - 1)) : (rc ? rc.restStart : today));
+  if (pick < r.min) pick = r.min;
+  if (pick > r.max) pick = r.max;
+  const quick = [['今日', today], ['昨日', C.addDays(today, -1)], ['2日前', C.addDays(today, -2)], ['3日前', C.addDays(today, -3)], ['明日', C.addDays(today, 1)]]
+    .filter(([, d]) => d >= r.min && d <= r.max);
+  openModal(`<h2 class="sheet-title">いつから休薬しましたか?</h2>
+    <p class="sheet-text">過去の日付も選べます。休薬は${state.settings.flex.restDays}日間です。</p>
+    <div class="chips">${quick.map(([l, d]) => `<button type="button" class="chip" data-d="${d}">${l}<small>${fmtShort(d)}</small></button>`).join('')}</div>
+    <label class="field"><span>休薬を始めた日</span><input type="date" id="rd" min="${r.min}" max="${r.max}" value="${pick}"></label>
+    <div id="rest-pv"></div>
+    <div class="btn-row"><button class="btn ghost" data-close>やめる</button><button class="btn primary" id="ok">この日から休薬にする</button></div>`,
+  (m) => {
+    const input = $('#rd', m);
+    const draw = () => {
+      const d = input.value;
+      m.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.d === d));
+      const pv = d ? C.restPreview(state, d, today) : null;
+      $('#ok', m).disabled = !(pv && pv.ok);
+      if (!pv || !pv.ok) { $('#rest-pv', m).innerHTML = `<p class="warn-line">${fmtShort(r.min)}〜${fmtShort(r.max)} の日付を選んでください。</p>`; return; }
+      const t = pv.todayInfo;
+      const todayLine = t.phase === 'rest' ? `今日は<b>休薬 ${t.restDay}日目</b>になります`
+        : (d > today ? `今日は飲む日のままです` : `今日は<b>服用 ${t.day}日目</b>になります`);
+      $('#rest-pv', m).innerHTML = `<div class="pv-box">
+          <div><span>休薬</span><b>${fmtShort(pv.restStart)} 〜 ${fmtShort(pv.end)}</b></div>
+          <div><span>服用再開(1日目)</span><b>${fmtShort(pv.resume)}</b></div>
+          <p>${todayLine}</p></div>
+        ${pv.takenInRest.length ? `<p class="warn-line">休薬期間の「のんだ」記録(${pv.takenInRest.map(fmtShort).join('・')})は消えます。</p>` : ''}
+        ${pv.tooShort ? `<p class="warn-line">休薬前に飲んだのは${pv.activeBefore}日で、設定の${state.settings.flex.minDays}日より短いです。医師の指示どおりか確認してください。</p>` : ''}
+        ${pv.tooLong ? `<p class="warn-line">休薬前の連続服用が上限の${state.settings.flex.maxDays}日を超えています。</p>` : ''}`;
+    };
+    m.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => { input.value = c.dataset.d; draw(); }));
+    input.addEventListener('input', draw); input.addEventListener('change', draw);
+    draw();
+    $('#ok', m).onclick = () => {
+      const d = input.value;
+      if (!C.setRestFrom(state, d, today)) { toast('この日付では設定できません'); return; }
+      closeModal(); commit(); toast(`${fmtShort(d)}から休薬にしました`);
+    };
+  });
 }
 
 // ---------- 1日の記録を編集 ----------
@@ -319,6 +370,7 @@ function openDay(date) {
     </div>
     <label class="field" id="time-field" ${log && log.taken ? '' : 'hidden'}><span>飲んだ時刻</span><input type="time" id="t" value="${esc((log && log.at) || state.settings.time)}"></label>`}
     <label class="field"><span>メモ(体調など)</span><textarea id="memo" rows="3" placeholder="例: 少し頭痛あり">${esc(state.memos[date] || '')}</textarea></label>
+    ${(() => { const rr = C.restRange(state, C.todayStr()); return rr && date >= rr.min && date <= rr.max && info.phase !== 'rest' ? '<button type="button" class="btn small ghost block" id="rest-here">この日から休薬にする</button>' : ''; })()}
     <div class="btn-row"><button class="btn ghost" data-close>やめる</button><button class="btn primary" id="ok">保存</button></div>`,
   (m) => {
     let taken = !!(log && log.taken);
@@ -327,6 +379,7 @@ function openDay(date) {
       m.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('on', x === b));
       $('#time-field', m).hidden = !taken;
     }));
+    m.querySelector('#rest-here')?.addEventListener('click', () => { closeModal(); openRestPicker(date); });
     $('#ok', m).onclick = () => {
       if (!isFuture) {
         if (taken) setTaken(date, true, $('#t', m).value || state.settings.time);

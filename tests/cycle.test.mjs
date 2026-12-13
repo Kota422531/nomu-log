@@ -117,3 +117,40 @@ console.log('cycle tests: all passed');
   assert.deepEqual(v.pills.slice(0, 2).map((p) => p.label), [25, 1]);
   console.log('sheet tests: passed');
 }
+// 過去の日付から休薬
+{
+  const s = base('flexible');
+  C.resetCycles(s, { phase: 'active', day: 30 }, '2026-12-13'); // 11/14 開始
+  C.setSheetUsed(s, 0, '2026-12-13');
+  ['2026-12-10', '2026-12-11', '2026-12-12'].forEach((d) => { s.logs[d] = { taken: true }; });
+  let r = C.restRange(s, '2026-12-13');
+  assert.equal(r.min, '2026-11-15'); assert.equal(r.max, '2026-12-14');
+  // 昨日(12/12)から休薬していた
+  let pv = C.restPreview(s, '2026-12-12', '2026-12-13');
+  assert.equal(pv.ok, true); assert.deepEqual(pv.takenInRest, ['2026-12-12']);
+  assert.equal(pv.todayInfo.phase, 'rest'); assert.equal(pv.todayInfo.restDay, 2);
+  assert.equal(C.setRestFrom(s, '2026-12-12', '2026-12-13'), true);
+  assert.equal(C.dayInfo(s, '2026-12-13').phase, 'rest');
+  assert.equal(C.dayInfo(s, '2026-12-13').restDay, 2);
+  assert.equal(C.dayInfo(s, '2026-12-16').day, 1);
+  assert.equal(C.dayInfo(s, '2026-12-11').day, 28);    // 休薬前は変わらない
+  assert.equal(C.isTaken(s, '2026-12-12'), false);     // 休薬日の記録は消える
+  assert.equal(C.isTaken(s, '2026-12-11'), true);
+  // 休薬中に開始日を変更(12/10から)
+  r = C.restRange(s, '2026-12-13'); assert.equal(r.inRest, true);
+  assert.equal(C.setRestFrom(s, '2026-12-10', '2026-12-13'), true);
+  assert.equal(C.dayInfo(s, '2026-12-13').restDay, 4);
+  assert.equal(C.dayInfo(s, '2026-12-14').day, 1);
+  // もう休薬が終わっていた(12/5〜12/8 休薬、今日は再開6日目)
+  const t = base('flexible');
+  C.resetCycles(t, { phase: 'active', day: 30 }, '2026-12-13');
+  assert.equal(C.setRestFrom(t, '2026-12-05', '2026-12-13'), true);
+  assert.equal(C.dayInfo(t, '2026-12-13').day, 5);
+  // 範囲外(周期の1日目・あさって)は不可
+  const u = base('flexible');
+  C.resetCycles(u, { phase: 'active', day: 5 }, '2026-12-13');
+  assert.equal(C.restPreview(u, '2026-12-09', '2026-12-13').ok, false);
+  assert.equal(C.restPreview(u, '2026-12-15', '2026-12-13').ok, false);
+  assert.equal(C.restPreview(u, '2026-12-12', '2026-12-13').tooShort, true);
+  console.log('past rest tests: passed');
+}
